@@ -1,3 +1,9 @@
+mod cpu;
+
+use cpu::Cpu;
+
 fn main() {
-    println!("rv-emu-rs: nothing to run yet");
+    let mut cpu = Cpu::new();
+    cpu.write_reg(1, 42);
+    println!("x1 = {}", cpu.read_reg(1));
 }

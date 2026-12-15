@@ -1,7 +1,7 @@
 # Roadmap
 
 - [x] cargo project, README, notes file
-- [ ] CPU struct with 32 registers and a pc (x0 always reads 0)
+- [x] CPU struct with 32 registers and a pc (x0 always reads 0)
 - [ ] Memory: byte array with little-endian load/store of 8/16/32 bits
 - [ ] Decode: split an instruction word into opcode, rd, rs1, rs2, funct3, funct7
 - [ ] Immediate decoding for I, S, B, U, J formats (sign extension)
