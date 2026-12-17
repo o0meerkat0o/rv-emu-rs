@@ -16,3 +16,14 @@ Things I run into while learning Rust through this project.
   panics instead of silently doing something weird, so I wrote a test for it.
 - `&self` vs `&mut self`: reading a register only needs `&self`, writing needs
   `&mut self`. The compiler wouldn't let me forget that.
+
+## 2026-12-16
+
+- Added `Memory` as a `Vec<u8>`. Addresses are `u32` but indexing needs
+  `usize`, so every access starts with `addr as usize`. That cast is fine here
+  (it only widens), but it made me notice that `as` never complains about
+  anything, so I'll be careful with it when I get to sign extension.
+- Bytes are `u8`, so building a 16 bit value needs `as u16` before shifting.
+  Shifting the `u8` directly by 8 overflows and the compiler rejected it.
+- Out of range loads just panic from the slice index for now. Turning that
+  into a proper error is further down the roadmap.
