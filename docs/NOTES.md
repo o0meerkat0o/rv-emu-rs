@@ -27,3 +27,13 @@ Things I run into while learning Rust through this project.
   Shifting the `u8` directly by 8 overflows and the compiler rejected it.
 - Out of range loads just panic from the slice index for now. Turning that
   into a proper error is further down the roadmap.
+
+## 2026-12-17
+
+- Wrote the field extraction for instruction words in `decode.rs`. The register
+  numbers come back as `usize` because they index the `regs` array, while
+  funct3/funct7 stay `u32`. That means an `as usize` after masking, and I
+  made sure the mask comes first so the cast can't lose anything.
+- `funct7` is just `inst >> 25` with no mask. That works because `inst` is
+  `u32`, so the shift is logical and the top bit isn't smeared. If I had used
+  `i32` it would sign extend. Added a test with `0xffff_ffff` to pin this down.
