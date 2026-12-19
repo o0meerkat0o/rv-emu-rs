@@ -22,6 +22,40 @@ pub fn funct7(inst: u32) -> u32 {
     inst >> 25
 }
 
+// Immediates are returned as i32 so the sign extension is already done.
+// Casting the u32 to i32 first makes `>>` an arithmetic shift.
+
+pub fn imm_i(inst: u32) -> i32 {
+    (inst as i32) >> 20
+}
+
+pub fn imm_s(inst: u32) -> i32 {
+    let high = (inst as i32) >> 25;
+    let low = ((inst >> 7) & 0x1f) as i32;
+    (high << 5) | low
+}
+
+pub fn imm_b(inst: u32) -> i32 {
+    // bit 31 is imm[12], so shifting it down 19 keeps the sign
+    let bit12 = (inst as i32) >> 31;
+    let bit11 = ((inst >> 7) & 0x1) as i32;
+    let bits10_5 = ((inst >> 25) & 0x3f) as i32;
+    let bits4_1 = ((inst >> 8) & 0xf) as i32;
+    (bit12 << 12) | (bit11 << 11) | (bits10_5 << 5) | (bits4_1 << 1)
+}
+
+pub fn imm_u(inst: u32) -> i32 {
+    (inst & 0xffff_f000) as i32
+}
+
+pub fn imm_j(inst: u32) -> i32 {
+    let bit20 = (inst as i32) >> 31;
+    let bits19_12 = ((inst >> 12) & 0xff) as i32;
+    let bit11 = ((inst >> 20) & 0x1) as i32;
+    let bits10_1 = ((inst >> 21) & 0x3ff) as i32;
+    (bit20 << 20) | (bits19_12 << 12) | (bit11 << 11) | (bits10_1 << 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +130,66 @@ mod tests {
         assert_eq!(rs2(0), 0);
         assert_eq!(funct3(0), 0);
         assert_eq!(funct7(0), 0);
+    }
+
+    #[test]
+    fn imm_i_sign_extends() {
+        assert_eq!(imm_i(ADDI_NEG), -1);
+        assert_eq!(imm_i(0x7ff00093), 2047);
+        assert_eq!(imm_i(0x80000093), -2048);
+        assert_eq!(imm_i(LW), 8);
+    }
+
+    #[test]
+    fn imm_s_joins_two_pieces() {
+        assert_eq!(imm_s(SW), 12);
+        // sw x5, -4(x2)
+        assert_eq!(imm_s(0xfe512e23), -4);
+        // only the low piece set: imm = 31
+        assert_eq!(imm_s(0x00000f80), 31);
+        // only the high piece set: imm = 0x7e0 = 2016
+        assert_eq!(imm_s(0x7e000000), 2016);
+    }
+
+    #[test]
+    fn imm_b_positive_and_negative() {
+        // beq x1, x2, +8
+        assert_eq!(imm_b(0x00208463), 8);
+        // beq x0, x0, -4
+        assert_eq!(imm_b(0xfe000ee3), -4);
+        // largest forward offset
+        assert_eq!(imm_b(0x7e000fe3), 4094);
+        // smallest offset: only the sign bit is set
+        assert_eq!(imm_b(0x80000063), -4096);
+    }
+
+    #[test]
+    fn imm_b_is_always_even() {
+        // bit 0 of the offset is never encoded
+        assert_eq!(imm_b(0xffff_ffff) & 1, 0);
+        assert_eq!(imm_b(0x0000_0000), 0);
+    }
+
+    #[test]
+    fn imm_u_keeps_upper_bits_only() {
+        // lui x1, 0x12345
+        assert_eq!(imm_u(0x123450b7), 0x12345000);
+        // lui x1, 0xfffff is negative as an i32
+        assert_eq!(imm_u(0xfffff0b7), -4096);
+        assert_eq!(imm_u(0x000000b7), 0);
+    }
+
+    #[test]
+    fn imm_j_positive_and_negative() {
+        // jal x1, 8
+        assert_eq!(imm_j(0x008000ef), 8);
+        // jal x0, -4
+        assert_eq!(imm_j(0xffdff06f), -4);
+        // bit 11 of the offset lives in bit 20 of the word
+        assert_eq!(imm_j(0x0010006f), 2048);
+        // bits 19:12 stay in place
+        assert_eq!(imm_j(0x000ff06f), 0xff000);
+        // only the sign bit set: -1048576
+        assert_eq!(imm_j(0x8000006f), -1048576);
     }
 }

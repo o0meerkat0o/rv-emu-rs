@@ -25,4 +25,10 @@ fn main() {
         decode::funct3(inst),
         decode::funct7(inst)
     );
+    let addi: u32 = 0xfff00093;
+    println!("imm_i = {}", decode::imm_i(addi));
+    println!("imm_s = {}", decode::imm_s(0xfe512e23));
+    println!("imm_b = {}", decode::imm_b(0xfe000ee3));
+    println!("imm_u = {:#x}", decode::imm_u(0x123450b7));
+    println!("imm_j = {}", decode::imm_j(0xffdff06f));
 }

@@ -37,3 +37,14 @@ Things I run into while learning Rust through this project.
 - `funct7` is just `inst >> 25` with no mask. That works because `inst` is
   `u32`, so the shift is logical and the top bit isn't smeared. If I had used
   `i32` it would sign extend. Added a test with `0xffff_ffff` to pin this down.
+
+## 2026-12-19
+
+- Immediates for the five formats are in `decode.rs`, returned as `i32`. For
+  sign extension I cast the instruction to `i32` first and then use `>>`,
+  because on a signed type the shift copies the top bit. For the B and J
+  formats the sign bit is shifted down with `(inst as i32) >> 31`, which gives
+  all ones or all zeros, and that gets shifted back up into place.
+- My first `imm_i(LW)` test failed because I wrote 16 instead of 8 for
+  `lw x10, 8(x2)`. The code was right, the expected value was wrong. Checking
+  encodings by hand is slow, so I used words I could check against the spec.

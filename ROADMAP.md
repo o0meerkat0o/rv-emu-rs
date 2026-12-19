@@ -4,7 +4,7 @@
 - [x] CPU struct with 32 registers and a pc (x0 always reads 0)
 - [x] Memory: byte array with little-endian load/store of 8/16/32 bits
 - [x] Decode: split an instruction word into opcode, rd, rs1, rs2, funct3, funct7
-- [ ] Immediate decoding for I, S, B, U, J formats (sign extension)
+- [x] Immediate decoding for I, S, B, U, J formats (sign extension)
 - [ ] Execute ALU ops (add, sub, and, or, xor, shifts, slt, sltu) and OP-IMM
 - [ ] Loads and stores (lb, lh, lw, lbu, lhu, sb, sh, sw)
 - [ ] Branches, jal, jalr, lui, auipc
