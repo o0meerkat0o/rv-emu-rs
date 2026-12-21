@@ -48,3 +48,14 @@ Things I run into while learning Rust through this project.
 - My first `imm_i(LW)` test failed because I wrote 16 instead of 8 for
   `lw x10, 8(x2)`. The code was right, the expected value was wrong. Checking
   encodings by hand is slow, so I used words I could check against the spec.
+
+## 2026-12-20
+
+- Added `exec_alu` for the OP and OP-IMM instructions. In Rust `a << 32` on a
+  u32 panics in debug builds (shift overflow), so I mask the shift amount with
+  `& 0x1f` first. That is also what the spec says the hardware does.
+- For sra I cast to `i32` before `>>` and cast back, same trick as the
+  immediates. `add`/`sub` use `wrapping_add`/`wrapping_sub` because plain `+`
+  would panic on overflow in debug.
+- One of my tests failed again because of my own expected value: I wrote
+  `slti x, 0, -1` as giving 1, but 0 is not less than -1. Swapped the operands.

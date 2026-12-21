@@ -31,4 +31,7 @@ fn main() {
     println!("imm_b = {}", decode::imm_b(0xfe000ee3));
     println!("imm_u = {:#x}", decode::imm_u(0x123450b7));
     println!("imm_j = {}", decode::imm_j(0xffdff06f));
+    cpu.write_reg(2, 5);
+    cpu.exec_alu(0xfff10193); // addi x3, x2, -1
+    println!("x3 = {}, pc = {}", cpu.read_reg(3), cpu.pc);
 }
