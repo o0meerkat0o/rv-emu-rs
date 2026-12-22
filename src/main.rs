@@ -34,4 +34,8 @@ fn main() {
     cpu.write_reg(2, 5);
     cpu.exec_alu(0xfff10193); // addi x3, x2, -1
     println!("x3 = {}, pc = {}", cpu.read_reg(3), cpu.pc);
+    cpu.write_reg(4, 100);
+    cpu.exec_store(0x00322023, &mut mem); // sw x3, 0(x4)
+    cpu.exec_load(0x00022283, &mem); // lw x5, 0(x4)
+    println!("x5 = {}, pc = {}", cpu.read_reg(5), cpu.pc);
 }

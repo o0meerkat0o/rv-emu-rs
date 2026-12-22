@@ -59,3 +59,16 @@ Things I run into while learning Rust through this project.
   would panic on overflow in debug.
 - One of my tests failed again because of my own expected value: I wrote
   `slti x, 0, -1` as giving 1, but 0 is not less than -1. Swapped the operands.
+
+## 2026-12-21
+
+- Added `exec_load` and `exec_store` in `cpu.rs`. For lb and lh the sign
+  extension needs two casts: `mem.load8(addr) as i8 as i32 as u32`. If I go
+  straight from `u8` to `u32` the cast zero extends, which is what lbu wants
+  but not lb. The `as i8` step is what reinterprets the top bit as a sign.
+- The address is `base.wrapping_add(imm as u32)`. With a plain `+` a negative
+  offset would panic in debug builds, since `imm as u32` is a huge number.
+- `exec_load` takes `&Memory` and `exec_store` takes `&mut Memory`, so the
+  compiler checks that loads can't change memory. Misaligned accesses just
+  work for now because memory is a byte array. Out of range addresses still
+  panic from the slice index.

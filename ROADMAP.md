@@ -6,7 +6,7 @@
 - [x] Decode: split an instruction word into opcode, rd, rs1, rs2, funct3, funct7
 - [x] Immediate decoding for I, S, B, U, J formats (sign extension)
 - [x] Execute ALU ops (add, sub, and, or, xor, shifts, slt, sltu) and OP-IMM
-- [ ] Loads and stores (lb, lh, lw, lbu, lhu, sb, sh, sw)
+- [x] Loads and stores (lb, lh, lw, lbu, lhu, sb, sh, sw)
 - [ ] Branches, jal, jalr, lui, auipc
 - [ ] ecall / ebreak so a program can exit
 - [ ] Load a raw .bin file from the command line
