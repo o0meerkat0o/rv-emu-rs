@@ -122,6 +122,66 @@ impl Cpu {
         }
         self.pc = self.pc.wrapping_add(4);
     }
+
+    // Runs one BRANCH (0x63) instruction. The target is pc + imm_b, taken or not.
+    pub fn exec_branch(&mut self, inst: u32) {
+        if decode::opcode(inst) != 0x63 {
+            panic!("not a branch: {:#x}", inst);
+        }
+        let a: u32 = self.read_reg(decode::rs1(inst));
+        let b: u32 = self.read_reg(decode::rs2(inst));
+
+        let taken: bool = match decode::funct3(inst) {
+            0x0 => a == b,
+            0x1 => a != b,
+            0x4 => (a as i32) < (b as i32),
+            0x5 => (a as i32) >= (b as i32),
+            0x6 => a < b,
+            0x7 => a >= b,
+            f => panic!("bad branch funct3 {}", f),
+        };
+        if taken {
+            self.pc = self.pc.wrapping_add(decode::imm_b(inst) as u32);
+        } else {
+            self.pc = self.pc.wrapping_add(4);
+        }
+    }
+
+    // jal: rd gets the address of the next instruction, then pc jumps by imm_j.
+    pub fn exec_jal(&mut self, inst: u32) {
+        if decode::opcode(inst) != 0x6f {
+            panic!("not a jal: {:#x}", inst);
+        }
+        let link: u32 = self.pc.wrapping_add(4);
+        let target: u32 = self.pc.wrapping_add(decode::imm_j(inst) as u32);
+        self.write_reg(decode::rd(inst), link);
+        self.pc = target;
+    }
+
+    // jalr: read rs1 before writing rd, since they can be the same register.
+    // The lowest bit of the target is cleared.
+    pub fn exec_jalr(&mut self, inst: u32) {
+        if decode::opcode(inst) != 0x67 {
+            panic!("not a jalr: {:#x}", inst);
+        }
+        let base: u32 = self.read_reg(decode::rs1(inst));
+        let target: u32 = base.wrapping_add(decode::imm_i(inst) as u32) & !1;
+        let link: u32 = self.pc.wrapping_add(4);
+        self.write_reg(decode::rd(inst), link);
+        self.pc = target;
+    }
+
+    // lui (0x37) and auipc (0x17)
+    pub fn exec_upper(&mut self, inst: u32) {
+        let imm: u32 = decode::imm_u(inst) as u32;
+        let val: u32 = match decode::opcode(inst) {
+            0x37 => imm,
+            0x17 => self.pc.wrapping_add(imm),
+            _ => panic!("not lui or auipc: {:#x}", inst),
+        };
+        self.write_reg(decode::rd(inst), val);
+        self.pc = self.pc.wrapping_add(4);
+    }
 }
 
 #[cfg(test)]
@@ -462,5 +522,177 @@ mod tests {
         let mut cpu = Cpu::new();
         let mem = Memory::new(8);
         cpu.exec_load(load_inst(8, 0, 2, 1), &mem);
+    }
+
+    fn b_inst(imm: i32, rs2: u32, rs1: u32, f3: u32) -> u32 {
+        let imm = imm as u32;
+        (((imm >> 12) & 1) << 31)
+            | (((imm >> 5) & 0x3f) << 25)
+            | (rs2 << 20)
+            | (rs1 << 15)
+            | (f3 << 12)
+            | (((imm >> 1) & 0xf) << 8)
+            | (((imm >> 11) & 1) << 7)
+            | 0x63
+    }
+
+    fn j_inst(imm: i32, rd: u32) -> u32 {
+        let imm = imm as u32;
+        (((imm >> 20) & 1) << 31)
+            | (((imm >> 1) & 0x3ff) << 21)
+            | (((imm >> 11) & 1) << 20)
+            | (((imm >> 12) & 0xff) << 12)
+            | (rd << 7)
+            | 0x6f
+    }
+
+    // runs a branch with x1 = a, x2 = b starting at pc 100, returns the new pc
+    fn run_branch(f3: u32, a: u32, b: u32, imm: i32) -> u32 {
+        let mut cpu = Cpu::new();
+        cpu.pc = 100;
+        cpu.write_reg(1, a);
+        cpu.write_reg(2, b);
+        cpu.exec_branch(b_inst(imm, 2, 1, f3));
+        cpu.pc
+    }
+
+    #[test]
+    fn beq_and_bne() {
+        assert_eq!(run_branch(0, 5, 5, 16), 116);
+        assert_eq!(run_branch(0, 5, 6, 16), 104);
+        assert_eq!(run_branch(1, 5, 6, 16), 116);
+        assert_eq!(run_branch(1, 5, 5, 16), 104);
+    }
+
+    #[test]
+    fn blt_bge_are_signed() {
+        // -1 < 1 signed
+        assert_eq!(run_branch(4, 0xffff_ffff, 1, 8), 108);
+        assert_eq!(run_branch(5, 0xffff_ffff, 1, 8), 104);
+        assert_eq!(run_branch(5, 1, 1, 8), 108);
+        assert_eq!(run_branch(4, 1, 1, 8), 104);
+    }
+
+    #[test]
+    fn bltu_bgeu_are_unsigned() {
+        // 0xffffffff is the biggest unsigned value
+        assert_eq!(run_branch(6, 0xffff_ffff, 1, 8), 104);
+        assert_eq!(run_branch(6, 1, 0xffff_ffff, 8), 108);
+        assert_eq!(run_branch(7, 0xffff_ffff, 1, 8), 108);
+        assert_eq!(run_branch(7, 1, 1, 8), 108);
+    }
+
+    #[test]
+    fn branch_backwards() {
+        assert_eq!(run_branch(0, 0, 0, -20), 80);
+        assert_eq!(run_branch(0, 0, 0, -4096), 100u32.wrapping_sub(4096));
+    }
+
+    #[test]
+    fn branch_wraps_pc() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0xffff_fffc;
+        cpu.exec_branch(b_inst(8, 0, 0, 0));
+        assert_eq!(cpu.pc, 4);
+    }
+
+    #[test]
+    #[should_panic]
+    fn bad_branch_funct3_panics() {
+        run_branch(2, 0, 0, 8);
+    }
+
+    #[test]
+    fn jal_links_and_jumps() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x100;
+        cpu.exec_jal(j_inst(0x40, 1));
+        assert_eq!(cpu.read_reg(1), 0x104);
+        assert_eq!(cpu.pc, 0x140);
+    }
+
+    #[test]
+    fn jal_backwards_and_x0() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x100;
+        // j -8, no link kept
+        cpu.exec_jal(j_inst(-8, 0));
+        assert_eq!(cpu.read_reg(0), 0);
+        assert_eq!(cpu.pc, 0xf8);
+    }
+
+    #[test]
+    fn jal_largest_offsets() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x0020_0000;
+        cpu.exec_jal(j_inst(-(1 << 20), 1));
+        assert_eq!(cpu.pc, 0x0010_0000);
+    }
+
+    #[test]
+    fn jalr_clears_low_bit() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x20;
+        cpu.write_reg(5, 0x1001);
+        cpu.exec_jalr(load_inst(2, 5, 0, 1) & !0x7f | 0x67);
+        assert_eq!(cpu.pc, 0x1002);
+        assert_eq!(cpu.read_reg(1), 0x24);
+    }
+
+    #[test]
+    fn jalr_same_register_for_rd_and_rs1() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x20;
+        cpu.write_reg(1, 0x500);
+        // jalr x1, 0(x1): target must use the old x1
+        cpu.exec_jalr(load_inst(0, 1, 0, 1) & !0x7f | 0x67);
+        assert_eq!(cpu.pc, 0x500);
+        assert_eq!(cpu.read_reg(1), 0x24);
+    }
+
+    #[test]
+    fn jalr_negative_offset_wraps() {
+        let mut cpu = Cpu::new();
+        cpu.write_reg(5, 0);
+        // ret-like jump to -4 wraps to the top of the address space
+        cpu.exec_jalr(load_inst(-4, 5, 0, 0) & !0x7f | 0x67);
+        assert_eq!(cpu.pc, 0xffff_fffc);
+    }
+
+    #[test]
+    fn lui_loads_upper_bits() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 8;
+        cpu.exec_upper(0x1234_50b7); // lui x1, 0x12345
+        assert_eq!(cpu.read_reg(1), 0x1234_5000);
+        assert_eq!(cpu.pc, 12);
+        cpu.exec_upper(0xfffff137); // lui x2, 0xfffff
+        assert_eq!(cpu.read_reg(2), 0xffff_f000);
+    }
+
+    #[test]
+    fn auipc_adds_to_pc() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x100;
+        cpu.exec_upper(0x0000_1117); // auipc x2, 1
+        assert_eq!(cpu.read_reg(2), 0x1100);
+        // wraps past 2^32
+        cpu.pc = 0x2000;
+        cpu.exec_upper(0xfffff197); // auipc x3, 0xfffff
+        assert_eq!(cpu.read_reg(3), 0x1000);
+    }
+
+    #[test]
+    fn lui_to_x0_is_ignored() {
+        let mut cpu = Cpu::new();
+        cpu.exec_upper(0x0000_1037); // lui x0, 1
+        assert_eq!(cpu.read_reg(0), 0);
+    }
+
+    #[test]
+    #[should_panic]
+    fn exec_upper_wrong_opcode_panics() {
+        let mut cpu = Cpu::new();
+        cpu.exec_upper(0x0000_0013);
     }
 }

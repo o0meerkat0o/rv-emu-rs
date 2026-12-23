@@ -72,3 +72,16 @@ Things I run into while learning Rust through this project.
   compiler checks that loads can't change memory. Misaligned accesses just
   work for now because memory is a byte array. Out of range addresses still
   panic from the slice index.
+
+## 2026-12-23
+
+- Added branches, jal, jalr, lui and auipc. The branch compares were the
+  first place I had to pick signed or unsigned on purpose: blt/bge cast both
+  sides to `i32`, bltu/bgeu compare the `u32`s directly. A test with
+  0xffffffff vs 1 shows the difference.
+- For jalr I had to read rs1 into a local before writing rd. When rd and rs1
+  are the same register (`jalr x1, 0(x1)`) writing first would jump to the
+  link address instead. I also compute the target as `& !1`, which clears the
+  low bit, and `!` on an integer is bitwise not in Rust, not a boolean not.
+- Jump targets use `wrapping_add` with `imm as u32`, so a negative offset
+  from pc 0 wraps instead of panicking in debug.

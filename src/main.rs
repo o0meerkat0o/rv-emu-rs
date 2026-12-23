@@ -38,4 +38,10 @@ fn main() {
     cpu.exec_store(0x00322023, &mut mem); // sw x3, 0(x4)
     cpu.exec_load(0x00022283, &mem); // lw x5, 0(x4)
     println!("x5 = {}, pc = {}", cpu.read_reg(5), cpu.pc);
+    cpu.pc = 0x100;
+    cpu.exec_upper(0x000010b7); // lui x1, 1
+    cpu.exec_branch(0x00208463); // beq x1, x2, +8 (not taken)
+    cpu.exec_jal(0x008000ef); // jal x1, +8
+    cpu.exec_jalr(0x00008067); // jalr x0, 0(x1)
+    println!("x1 = {:#x}, pc = {:#x}", cpu.read_reg(1), cpu.pc);
 }
