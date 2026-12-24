@@ -8,7 +8,7 @@
 - [x] Execute ALU ops (add, sub, and, or, xor, shifts, slt, sltu) and OP-IMM
 - [x] Loads and stores (lb, lh, lw, lbu, lhu, sb, sh, sw)
 - [x] Branches, jal, jalr, lui, auipc
-- [ ] ecall / ebreak so a program can exit
+- [x] ecall / ebreak so a program can exit
 - [ ] Load a raw .bin file from the command line
 - [ ] Replace the big match statements with enums for decoded instructions
 - [ ] Proper error type instead of panics (Result and ?)

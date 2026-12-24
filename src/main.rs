@@ -44,4 +44,8 @@ fn main() {
     cpu.exec_jal(0x008000ef); // jal x1, +8
     cpu.exec_jalr(0x00008067); // jalr x0, 0(x1)
     println!("x1 = {:#x}, pc = {:#x}", cpu.read_reg(1), cpu.pc);
+    cpu.write_reg(17, 93);
+    cpu.write_reg(10, 3);
+    cpu.exec_system(0x00000073); // ecall, exit(3)
+    println!("halted = {}, exit code = {:?}", cpu.halted, cpu.exit_code);
 }

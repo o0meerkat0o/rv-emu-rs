@@ -4,11 +4,18 @@ use crate::memory::Memory;
 pub struct Cpu {
     pub regs: [u32; 32],
     pub pc: u32,
+    pub halted: bool,
+    pub exit_code: Option<u32>,
 }
 
 impl Cpu {
     pub fn new() -> Cpu {
-        Cpu { regs: [0; 32], pc: 0 }
+        Cpu {
+            regs: [0; 32],
+            pc: 0,
+            halted: false,
+            exit_code: None,
+        }
     }
 
     pub fn read_reg(&self, i: usize) -> u32 {
@@ -181,6 +188,30 @@ impl Cpu {
         };
         self.write_reg(decode::rd(inst), val);
         self.pc = self.pc.wrapping_add(4);
+    }
+
+    // ecall and ebreak (opcode 0x73). Only the two exact words are accepted.
+    // ecall with a7 == 93 halts and keeps a0 as the exit code, ebreak halts
+    // with no exit code. pc stays on the instruction that halted.
+    pub fn exec_system(&mut self, inst: u32) {
+        if self.halted {
+            panic!("cpu is already halted");
+        }
+        match inst {
+            0x0000_0073 => {
+                let num: u32 = self.read_reg(17);
+                if num != 93 {
+                    panic!("unsupported ecall {}", num);
+                }
+                self.exit_code = Some(self.read_reg(10));
+                self.halted = true;
+            }
+            0x0010_0073 => {
+                self.exit_code = None;
+                self.halted = true;
+            }
+            _ => panic!("not ecall or ebreak: {:#x}", inst),
+        }
     }
 }
 
@@ -694,5 +725,82 @@ mod tests {
     fn exec_upper_wrong_opcode_panics() {
         let mut cpu = Cpu::new();
         cpu.exec_upper(0x0000_0013);
+    }
+
+    #[test]
+    fn ecall_exit_halts_with_a0() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 0x40;
+        cpu.write_reg(17, 93);
+        cpu.write_reg(10, 7);
+        cpu.exec_system(0x0000_0073);
+        assert!(cpu.halted);
+        assert_eq!(cpu.exit_code, Some(7));
+        assert_eq!(cpu.pc, 0x40);
+    }
+
+    #[test]
+    fn ecall_keeps_full_32_bit_exit_code() {
+        let mut cpu = Cpu::new();
+        cpu.write_reg(17, 93);
+        cpu.write_reg(10, 0xffff_ffff);
+        cpu.exec_system(0x0000_0073);
+        assert_eq!(cpu.exit_code, Some(0xffff_ffff));
+    }
+
+    #[test]
+    fn ebreak_halts_without_exit_code() {
+        let mut cpu = Cpu::new();
+        cpu.pc = 8;
+        cpu.write_reg(10, 5);
+        cpu.exec_system(0x0010_0073);
+        assert!(cpu.halted);
+        assert_eq!(cpu.exit_code, None);
+        assert_eq!(cpu.pc, 8);
+    }
+
+    #[test]
+    fn new_cpu_is_not_halted() {
+        let cpu = Cpu::new();
+        assert!(!cpu.halted);
+        assert_eq!(cpu.exit_code, None);
+    }
+
+    #[test]
+    #[should_panic]
+    fn ecall_with_other_syscall_number_panics() {
+        let mut cpu = Cpu::new();
+        cpu.write_reg(17, 64);
+        cpu.exec_system(0x0000_0073);
+    }
+
+    #[test]
+    #[should_panic]
+    fn ecall_with_a7_zero_panics() {
+        let mut cpu = Cpu::new();
+        cpu.exec_system(0x0000_0073);
+    }
+
+    #[test]
+    #[should_panic]
+    fn system_with_nonzero_rd_panics() {
+        let mut cpu = Cpu::new();
+        cpu.write_reg(17, 93);
+        cpu.exec_system(0x0000_00f3); // ecall with rd = x1
+    }
+
+    #[test]
+    #[should_panic]
+    fn csr_instruction_panics() {
+        let mut cpu = Cpu::new();
+        cpu.exec_system(0x3400_2573); // a csr instruction
+    }
+
+    #[test]
+    #[should_panic]
+    fn running_system_instruction_when_halted_panics() {
+        let mut cpu = Cpu::new();
+        cpu.exec_system(0x0010_0073);
+        cpu.exec_system(0x0010_0073);
     }
 }

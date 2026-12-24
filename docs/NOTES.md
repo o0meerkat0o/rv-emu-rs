@@ -85,3 +85,14 @@ Things I run into while learning Rust through this project.
   low bit, and `!` on an integer is bitwise not in Rust, not a boolean not.
 - Jump targets use `wrapping_add` with `imm as u32`, so a negative offset
   from pc 0 wraps instead of panicking in debug.
+
+## 2026-12-23 (later)
+
+- Added ecall and ebreak as `exec_system`. The exit code is an `Option<u32>`
+  because ebreak halts without one, and I didn't want to pick a fake number
+  like 0 for it. The tests compare against `Some(7)` and `None`, which works
+  because `Option<u32>` implements `PartialEq` and `Debug`.
+- I match on the whole instruction word (`0x00000073`, `0x00100073`) instead of
+  pulling out fields, so any other SYSTEM word (nonzero rd, CSR ops) falls into
+  the `_ => panic!` arm. The compiler made me add that arm anyway since a match
+  on a `u32` has to cover every value.
