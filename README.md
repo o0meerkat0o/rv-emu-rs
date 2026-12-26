@@ -12,6 +12,6 @@ Just started. See [ROADMAP.md](ROADMAP.md).
 ## Running
 
 ```
-cargo run
+cargo run -- program.bin   # raw little-endian RV32I words, loaded at address 0
 cargo test
 ```

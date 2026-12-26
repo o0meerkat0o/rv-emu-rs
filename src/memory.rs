@@ -11,6 +11,16 @@ impl Memory {
         self.bytes.len()
     }
 
+    // Copies a program into memory starting at addr. Panics if it doesn't fit.
+    pub fn load_bytes(&mut self, addr: u32, data: &[u8]) {
+        let start: usize = addr as usize;
+        let end: usize = start + data.len();
+        if end > self.bytes.len() {
+            panic!("{} bytes at {:#x} don't fit in memory", data.len(), addr);
+        }
+        self.bytes[start..end].copy_from_slice(data);
+    }
+
     pub fn load8(&self, addr: u32) -> u8 {
         self.bytes[addr as usize]
     }
@@ -52,6 +62,35 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn load_bytes_is_little_endian() {
+        let mut mem = Memory::new(16);
+        mem.load_bytes(4, &[0x78, 0x56, 0x34, 0x12, 0xff]);
+        assert_eq!(mem.load32(4), 0x1234_5678);
+        assert_eq!(mem.load8(8), 0xff);
+        assert_eq!(mem.load8(3), 0);
+    }
+
+    #[test]
+    fn load_bytes_exactly_fills_memory() {
+        let mut mem = Memory::new(4);
+        mem.load_bytes(0, &[1, 2, 3, 4]);
+        assert_eq!(mem.load32(0), 0x0403_0201);
+    }
+
+    #[test]
+    fn load_bytes_empty_is_fine_at_end() {
+        let mut mem = Memory::new(4);
+        mem.load_bytes(4, &[]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn load_bytes_too_big_panics() {
+        let mut mem = Memory::new(4);
+        mem.load_bytes(2, &[1, 2, 3]);
+    }
 
     #[test]
     fn starts_zeroed() {

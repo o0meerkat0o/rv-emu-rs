@@ -96,3 +96,16 @@ Things I run into while learning Rust through this project.
   pulling out fields, so any other SYSTEM word (nonzero rd, CSR ops) falls into
   the `_ => panic!` arm. The compiler made me add that arm anyway since a match
   on a `u32` has to cover every value.
+
+## 2026-12-25
+
+- Added `Cpu::step` and `Cpu::run` so a raw .bin can actually execute, and
+  `Memory::load_bytes` to copy the file in. `load_bytes` takes `&[u8]` and
+  uses `copy_from_slice`, which panics if the two slices differ in length,
+  so I slice the destination to exactly `data.len()` first. I also check the
+  end against the memory size myself so the message says what went wrong.
+- `step` has to pass `mem` to the load and store helpers. It takes
+  `&mut Memory`, and I can still hand it to `exec_load` as `&Memory` because a
+  mutable reference reborrows as a shared one for the call.
+- The binary needed `size()` again because rustc warned it was unused after I
+  deleted the old demo code in main, so main now checks the file fits.

@@ -190,6 +190,37 @@ impl Cpu {
         self.pc = self.pc.wrapping_add(4);
     }
 
+    // Fetches the word at pc and runs it. Opcodes with no exec_ function yet panic.
+    pub fn step(&mut self, mem: &mut Memory) {
+        if self.pc % 4 != 0 {
+            panic!("misaligned pc {:#x}", self.pc);
+        }
+        let inst: u32 = mem.load32(self.pc);
+        match decode::opcode(inst) {
+            0x33 | 0x13 => self.exec_alu(inst),
+            0x03 => self.exec_load(inst, mem),
+            0x23 => self.exec_store(inst, mem),
+            0x63 => self.exec_branch(inst),
+            0x6f => self.exec_jal(inst),
+            0x67 => self.exec_jalr(inst),
+            0x37 | 0x17 => self.exec_upper(inst),
+            0x73 => self.exec_system(inst),
+            0x0f => self.pc = self.pc.wrapping_add(4), // fence does nothing here
+            op => panic!("unknown opcode {:#x} at pc {:#x}", op, self.pc),
+        }
+    }
+
+    // Steps until the cpu halts or max_steps instructions have run.
+    // Returns how many instructions ran.
+    pub fn run(&mut self, mem: &mut Memory, max_steps: u64) -> u64 {
+        let mut steps: u64 = 0;
+        while !self.halted && steps < max_steps {
+            self.step(mem);
+            steps += 1;
+        }
+        steps
+    }
+
     // ecall and ebreak (opcode 0x73). Only the two exact words are accepted.
     // ecall with a7 == 93 halts and keeps a0 as the exit code, ebreak halts
     // with no exit code. pc stays on the instruction that halted.
@@ -802,5 +833,74 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.exec_system(0x0010_0073);
         cpu.exec_system(0x0010_0073);
+    }
+
+    fn program(words: &[u32]) -> Memory {
+        let mut mem = Memory::new(256);
+        let mut bytes: Vec<u8> = Vec::new();
+        for w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        mem.load_bytes(0, &bytes);
+        mem
+    }
+
+    #[test]
+    fn run_counts_down_and_exits() {
+        // addi a0, x0, 3 ; addi a0, a0, -1 ; bne a0, x0, -4 ; addi a7, x0, 93 ; ecall
+        let mut mem = program(&[0x00300513, 0xfff50513, 0xfe051ee3, 0x05d00893, 0x00000073]);
+        let mut cpu = Cpu::new();
+        let steps = cpu.run(&mut mem, 100);
+        assert!(cpu.halted);
+        assert_eq!(cpu.exit_code, Some(0));
+        assert_eq!(steps, 1 + 3 * 2 + 2);
+        assert_eq!(cpu.pc, 16);
+    }
+
+    #[test]
+    fn run_stops_at_max_steps() {
+        // jal x0, 0 loops forever
+        let mut mem = program(&[0x0000006f]);
+        let mut cpu = Cpu::new();
+        assert_eq!(cpu.run(&mut mem, 10), 10);
+        assert!(!cpu.halted);
+    }
+
+    #[test]
+    fn step_handles_fence_and_x0_write() {
+        // fence ; addi x0, x0, 5
+        let mut mem = program(&[0x0ff0000f, 0x00500013]);
+        let mut cpu = Cpu::new();
+        cpu.step(&mut mem);
+        assert_eq!(cpu.pc, 4);
+        cpu.step(&mut mem);
+        assert_eq!(cpu.pc, 8);
+        assert_eq!(cpu.read_reg(0), 0);
+    }
+
+    #[test]
+    fn step_runs_store_then_load() {
+        // addi x1, x0, -2 ; sw x1, 100(x0) ; lw x2, 100(x0)
+        let mut mem = program(&[0xffe00093, 0x06102223, 0x06402103]);
+        let mut cpu = Cpu::new();
+        cpu.run(&mut mem, 3);
+        assert_eq!(cpu.read_reg(2), 0xffff_fffe);
+    }
+
+    #[test]
+    #[should_panic]
+    fn step_misaligned_pc_panics() {
+        let mut mem = program(&[0x00000013, 0x00000013]);
+        let mut cpu = Cpu::new();
+        cpu.pc = 2;
+        cpu.step(&mut mem);
+    }
+
+    #[test]
+    #[should_panic]
+    fn step_unknown_opcode_panics() {
+        let mut mem = program(&[0x0000007f]);
+        let mut cpu = Cpu::new();
+        cpu.step(&mut mem);
     }
 }

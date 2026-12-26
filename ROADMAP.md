@@ -9,7 +9,7 @@
 - [x] Loads and stores (lb, lh, lw, lbu, lhu, sb, sh, sw)
 - [x] Branches, jal, jalr, lui, auipc
 - [x] ecall / ebreak so a program can exit
-- [ ] Load a raw .bin file from the command line
+- [x] Load a raw .bin file from the command line
 - [ ] Replace the big match statements with enums for decoded instructions
 - [ ] Proper error type instead of panics (Result and ?)
 - [ ] Run the riscv-tests rv32ui suite
