@@ -109,3 +109,13 @@ Things I run into while learning Rust through this project.
   mutable reference reborrows as a shared one for the call.
 - The binary needed `size()` again because rustc warned it was unused after I
   deleted the old demo code in main, so main now checks the file fits.
+
+## 2026-12-26
+
+- Started on the enums item with just loads and stores. `LoadOp` and
+  `StoreOp` come from `from_funct3`, which returns `Option` because some
+  funct3 values are not instructions. In `exec_load` I still panic on `None`,
+  but now the `match op` on the enum has no catch-all arm, so if I add a
+  variant later the compiler tells me every place that needs updating.
+- Added `#[derive(Debug, PartialEq)]` because `assert_eq!` needs both to
+  compare and print `Option<LoadOp>`.

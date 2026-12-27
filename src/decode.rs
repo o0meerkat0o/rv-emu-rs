@@ -56,6 +56,48 @@ pub fn imm_j(inst: u32) -> i32 {
     (bit20 << 20) | (bits19_12 << 12) | (bit11 << 11) | (bits10_1 << 1)
 }
 
+// Load and store kinds as enums instead of raw funct3 numbers. The funct3
+// values that RISC-V leaves unassigned give None.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum LoadOp {
+    Lb,
+    Lh,
+    Lw,
+    Lbu,
+    Lhu,
+}
+
+impl LoadOp {
+    pub fn from_funct3(f3: u32) -> Option<LoadOp> {
+        match f3 {
+            0x0 => Some(LoadOp::Lb),
+            0x1 => Some(LoadOp::Lh),
+            0x2 => Some(LoadOp::Lw),
+            0x4 => Some(LoadOp::Lbu),
+            0x5 => Some(LoadOp::Lhu),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum StoreOp {
+    Sb,
+    Sh,
+    Sw,
+}
+
+impl StoreOp {
+    pub fn from_funct3(f3: u32) -> Option<StoreOp> {
+        match f3 {
+            0x0 => Some(StoreOp::Sb),
+            0x1 => Some(StoreOp::Sh),
+            0x2 => Some(StoreOp::Sw),
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +233,38 @@ mod tests {
         assert_eq!(imm_j(0x000ff06f), 0xff000);
         // only the sign bit set: -1048576
         assert_eq!(imm_j(0x8000006f), -1048576);
+    }
+
+    #[test]
+    fn load_op_from_funct3() {
+        assert_eq!(LoadOp::from_funct3(0), Some(LoadOp::Lb));
+        assert_eq!(LoadOp::from_funct3(1), Some(LoadOp::Lh));
+        assert_eq!(LoadOp::from_funct3(2), Some(LoadOp::Lw));
+        assert_eq!(LoadOp::from_funct3(4), Some(LoadOp::Lbu));
+        assert_eq!(LoadOp::from_funct3(5), Some(LoadOp::Lhu));
+    }
+
+    #[test]
+    fn load_op_rejects_unassigned_funct3() {
+        assert_eq!(LoadOp::from_funct3(3), None);
+        assert_eq!(LoadOp::from_funct3(6), None);
+        assert_eq!(LoadOp::from_funct3(7), None);
+    }
+
+    #[test]
+    fn store_op_from_funct3() {
+        assert_eq!(StoreOp::from_funct3(0), Some(StoreOp::Sb));
+        assert_eq!(StoreOp::from_funct3(1), Some(StoreOp::Sh));
+        assert_eq!(StoreOp::from_funct3(2), Some(StoreOp::Sw));
+        assert_eq!(StoreOp::from_funct3(3), None);
+        assert_eq!(StoreOp::from_funct3(7), None);
+    }
+
+    #[test]
+    fn load_op_from_a_real_word() {
+        // lw x10, 8(x2) has funct3 = 2
+        assert_eq!(LoadOp::from_funct3(funct3(LW)), Some(LoadOp::Lw));
+        // sw x5, 12(x2)
+        assert_eq!(StoreOp::from_funct3(funct3(SW)), Some(StoreOp::Sw));
     }
 }

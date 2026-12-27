@@ -1,4 +1,5 @@
 use crate::decode;
+use crate::decode::{LoadOp, StoreOp};
 use crate::memory::Memory;
 
 pub struct Cpu {
@@ -97,16 +98,19 @@ impl Cpu {
         let base: u32 = self.read_reg(decode::rs1(inst));
         let addr: u32 = base.wrapping_add(decode::imm_i(inst) as u32);
 
-        let val: u32 = match decode::funct3(inst) {
+        let op = match LoadOp::from_funct3(decode::funct3(inst)) {
+            Some(op) => op,
+            None => panic!("bad load funct3 {}", decode::funct3(inst)),
+        };
+        let val: u32 = match op {
             // lb / lh: cast to the signed type of the same width first, then
             // to i32 so the sign bit gets copied into the upper bits
-            0x0 => (mem.load8(addr) as i8) as i32 as u32,
-            0x1 => (mem.load16(addr) as i16) as i32 as u32,
-            0x2 => mem.load32(addr),
+            LoadOp::Lb => (mem.load8(addr) as i8) as i32 as u32,
+            LoadOp::Lh => (mem.load16(addr) as i16) as i32 as u32,
+            LoadOp::Lw => mem.load32(addr),
             // lbu / lhu: plain widening casts from unsigned zero extend
-            0x4 => mem.load8(addr) as u32,
-            0x5 => mem.load16(addr) as u32,
-            f => panic!("bad load funct3 {}", f),
+            LoadOp::Lbu => mem.load8(addr) as u32,
+            LoadOp::Lhu => mem.load16(addr) as u32,
         };
         self.write_reg(rd, val);
         self.pc = self.pc.wrapping_add(4);
@@ -121,11 +125,14 @@ impl Cpu {
         let addr: u32 = base.wrapping_add(decode::imm_s(inst) as u32);
         let val: u32 = self.read_reg(decode::rs2(inst));
 
-        match decode::funct3(inst) {
-            0x0 => mem.store8(addr, val as u8),
-            0x1 => mem.store16(addr, val as u16),
-            0x2 => mem.store32(addr, val),
-            f => panic!("bad store funct3 {}", f),
+        let op = match StoreOp::from_funct3(decode::funct3(inst)) {
+            Some(op) => op,
+            None => panic!("bad store funct3 {}", decode::funct3(inst)),
+        };
+        match op {
+            StoreOp::Sb => mem.store8(addr, val as u8),
+            StoreOp::Sh => mem.store16(addr, val as u16),
+            StoreOp::Sw => mem.store32(addr, val),
         }
         self.pc = self.pc.wrapping_add(4);
     }
