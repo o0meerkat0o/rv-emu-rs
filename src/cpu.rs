@@ -1,5 +1,5 @@
 use crate::decode;
-use crate::decode::{LoadOp, StoreOp};
+use crate::decode::{BranchOp, LoadOp, StoreOp};
 use crate::memory::Memory;
 
 pub struct Cpu {
@@ -145,15 +145,11 @@ impl Cpu {
         let a: u32 = self.read_reg(decode::rs1(inst));
         let b: u32 = self.read_reg(decode::rs2(inst));
 
-        let taken: bool = match decode::funct3(inst) {
-            0x0 => a == b,
-            0x1 => a != b,
-            0x4 => (a as i32) < (b as i32),
-            0x5 => (a as i32) >= (b as i32),
-            0x6 => a < b,
-            0x7 => a >= b,
-            f => panic!("bad branch funct3 {}", f),
+        let op = match BranchOp::from_funct3(decode::funct3(inst)) {
+            Some(op) => op,
+            None => panic!("bad branch funct3 {}", decode::funct3(inst)),
         };
+        let taken: bool = op.taken(a, b);
         if taken {
             self.pc = self.pc.wrapping_add(decode::imm_b(inst) as u32);
         } else {

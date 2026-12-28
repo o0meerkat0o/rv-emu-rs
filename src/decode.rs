@@ -98,6 +98,42 @@ impl StoreOp {
     }
 }
 
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum BranchOp {
+    Beq,
+    Bne,
+    Blt,
+    Bge,
+    Bltu,
+    Bgeu,
+}
+
+impl BranchOp {
+    pub fn from_funct3(f3: u32) -> Option<BranchOp> {
+        match f3 {
+            0x0 => Some(BranchOp::Beq),
+            0x1 => Some(BranchOp::Bne),
+            0x4 => Some(BranchOp::Blt),
+            0x5 => Some(BranchOp::Bge),
+            0x6 => Some(BranchOp::Bltu),
+            0x7 => Some(BranchOp::Bgeu),
+            _ => None,
+        }
+    }
+
+    // a and b are the raw register values; the signed ones cast to i32.
+    pub fn taken(self, a: u32, b: u32) -> bool {
+        match self {
+            BranchOp::Beq => a == b,
+            BranchOp::Bne => a != b,
+            BranchOp::Blt => (a as i32) < (b as i32),
+            BranchOp::Bge => (a as i32) >= (b as i32),
+            BranchOp::Bltu => a < b,
+            BranchOp::Bgeu => a >= b,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,5 +302,33 @@ mod tests {
         assert_eq!(LoadOp::from_funct3(funct3(LW)), Some(LoadOp::Lw));
         // sw x5, 12(x2)
         assert_eq!(StoreOp::from_funct3(funct3(SW)), Some(StoreOp::Sw));
+    }
+
+    #[test]
+    fn branch_op_from_funct3() {
+        assert_eq!(BranchOp::from_funct3(0), Some(BranchOp::Beq));
+        assert_eq!(BranchOp::from_funct3(1), Some(BranchOp::Bne));
+        assert_eq!(BranchOp::from_funct3(4), Some(BranchOp::Blt));
+        assert_eq!(BranchOp::from_funct3(5), Some(BranchOp::Bge));
+        assert_eq!(BranchOp::from_funct3(6), Some(BranchOp::Bltu));
+        assert_eq!(BranchOp::from_funct3(7), Some(BranchOp::Bgeu));
+    }
+
+    #[test]
+    fn branch_op_rejects_funct3_2_and_3() {
+        assert_eq!(BranchOp::from_funct3(2), None);
+        assert_eq!(BranchOp::from_funct3(3), None);
+    }
+
+    #[test]
+    fn branch_taken_signed_vs_unsigned() {
+        let minus_one = 0xFFFF_FFFFu32;
+        assert!(BranchOp::Blt.taken(minus_one, 1));
+        assert!(!BranchOp::Bltu.taken(minus_one, 1));
+        assert!(BranchOp::Bgeu.taken(minus_one, 1));
+        assert!(!BranchOp::Bge.taken(minus_one, 1));
+        assert!(BranchOp::Bge.taken(5, 5));
+        assert!(BranchOp::Beq.taken(7, 7));
+        assert!(BranchOp::Bne.taken(7, 8));
     }
 }

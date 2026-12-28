@@ -119,3 +119,14 @@ Things I run into while learning Rust through this project.
   variant later the compiler tells me every place that needs updating.
 - Added `#[derive(Debug, PartialEq)]` because `assert_eq!` needs both to
   compare and print `Option<LoadOp>`.
+
+## 2026-12-28
+
+- Branches got the same treatment as loads: a `BranchOp` enum with
+  `from_funct3`. This time I also put the comparison on the enum as
+  `taken(self, a, b)`, so the signed/unsigned difference lives in one `match`.
+  `Blt` and `Bge` cast to `i32` with `as` before comparing; the bits don't
+  change, only how `<` reads them, which the `0xFFFFFFFF` vs `1` test shows.
+- funct3 2 and 3 are not branches, so `from_funct3` gives `None` for them and
+  `exec_branch` still panics there. `taken` takes `self` by value, which is
+  fine because I derived `Copy` on the enum.
