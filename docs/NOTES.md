@@ -130,3 +130,15 @@ Things I run into while learning Rust through this project.
 - funct3 2 and 3 are not branches, so `from_funct3` gives `None` for them and
   `exec_branch` still panics there. `taken` takes `self` by value, which is
   fine because I derived `Copy` on the enum.
+
+## 2026-12-28 (later)
+
+- Finished the enums item with the ALU ops. `AluOp::from_funct3(f3, alt)`
+  returns a plain `AluOp`, not an `Option`, because every 3-bit funct3 is a
+  valid ALU op. I still need a `_ => panic!` arm though: funct3 is a `u32` so
+  rustc can't know it is only 3 bits wide.
+- The old code picked sub with `opcode == 0x33 && alt`. When I moved it I
+  nearly broke `addi` with an immediate like 0x400, since those bits look like
+  funct7 = 0x20. Added a test for it.
+- `(a as i32) < (b as i32)` is a `bool`, and `as u32` on a bool gives 0 or 1,
+  so slt got shorter.

@@ -10,7 +10,7 @@
 - [x] Branches, jal, jalr, lui, auipc
 - [x] ecall / ebreak so a program can exit
 - [x] Load a raw .bin file from the command line
-- [ ] Replace the big match statements with enums for decoded instructions (loads, stores and branches done, ALU left)
+- [x] Replace the big match statements with enums for decoded instructions (loads, stores, branches, ALU)
 - [ ] Proper error type instead of panics (Result and ?)
 - [ ] Run the riscv-tests rv32ui suite
 - [ ] Small assembler for writing test programs

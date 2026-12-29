@@ -134,6 +134,68 @@ impl BranchOp {
     }
 }
 
+// The eight ALU operations. The same enum covers OP and OP-IMM; the caller
+// says whether funct7 had the "alternate" bit (sub / sra).
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum AluOp {
+    Add,
+    Sub,
+    Sll,
+    Slt,
+    Sltu,
+    Xor,
+    Srl,
+    Sra,
+    Or,
+    And,
+}
+
+impl AluOp {
+    pub fn from_funct3(f3: u32, alt: bool) -> AluOp {
+        match f3 {
+            0x0 => {
+                if alt {
+                    AluOp::Sub
+                } else {
+                    AluOp::Add
+                }
+            }
+            0x1 => AluOp::Sll,
+            0x2 => AluOp::Slt,
+            0x3 => AluOp::Sltu,
+            0x4 => AluOp::Xor,
+            0x5 => {
+                if alt {
+                    AluOp::Sra
+                } else {
+                    AluOp::Srl
+                }
+            }
+            0x6 => AluOp::Or,
+            0x7 => AluOp::And,
+            _ => panic!("bad funct3 {}", f3),
+        }
+    }
+
+    // b is the second operand (register or sign extended immediate).
+    // Shift amounts only use the low 5 bits of b.
+    pub fn apply(self, a: u32, b: u32) -> u32 {
+        let shamt = b & 0x1f;
+        match self {
+            AluOp::Add => a.wrapping_add(b),
+            AluOp::Sub => a.wrapping_sub(b),
+            AluOp::Sll => a << shamt,
+            AluOp::Slt => ((a as i32) < (b as i32)) as u32,
+            AluOp::Sltu => (a < b) as u32,
+            AluOp::Xor => a ^ b,
+            AluOp::Srl => a >> shamt,
+            AluOp::Sra => ((a as i32) >> shamt) as u32,
+            AluOp::Or => a | b,
+            AluOp::And => a & b,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +392,56 @@ mod tests {
         assert!(BranchOp::Bge.taken(5, 5));
         assert!(BranchOp::Beq.taken(7, 7));
         assert!(BranchOp::Bne.taken(7, 8));
+    }
+
+    #[test]
+    fn alu_op_from_funct3() {
+        assert_eq!(AluOp::from_funct3(0, false), AluOp::Add);
+        assert_eq!(AluOp::from_funct3(0, true), AluOp::Sub);
+        assert_eq!(AluOp::from_funct3(1, false), AluOp::Sll);
+        assert_eq!(AluOp::from_funct3(2, false), AluOp::Slt);
+        assert_eq!(AluOp::from_funct3(3, false), AluOp::Sltu);
+        assert_eq!(AluOp::from_funct3(4, false), AluOp::Xor);
+        assert_eq!(AluOp::from_funct3(5, false), AluOp::Srl);
+        assert_eq!(AluOp::from_funct3(5, true), AluOp::Sra);
+        assert_eq!(AluOp::from_funct3(6, false), AluOp::Or);
+        assert_eq!(AluOp::from_funct3(7, false), AluOp::And);
+    }
+
+    #[test]
+    fn alu_add_sub_wrap() {
+        assert_eq!(AluOp::Add.apply(0xFFFF_FFFF, 1), 0);
+        assert_eq!(AluOp::Sub.apply(0, 1), 0xFFFF_FFFF);
+        assert_eq!(AluOp::Add.apply(0x7FFF_FFFF, 1), 0x8000_0000);
+    }
+
+    #[test]
+    fn alu_shift_amount_uses_low_5_bits() {
+        assert_eq!(AluOp::Sll.apply(1, 32), 1);
+        assert_eq!(AluOp::Sll.apply(1, 33), 2);
+        assert_eq!(AluOp::Srl.apply(0x8000_0000, 63), 1);
+    }
+
+    #[test]
+    fn alu_sra_copies_sign_bit() {
+        assert_eq!(AluOp::Sra.apply(0x8000_0000, 4), 0xF800_0000);
+        assert_eq!(AluOp::Srl.apply(0x8000_0000, 4), 0x0800_0000);
+        assert_eq!(AluOp::Sra.apply(0x4000_0000, 4), 0x0400_0000);
+    }
+
+    #[test]
+    fn alu_slt_signed_sltu_unsigned() {
+        let minus_one = 0xFFFF_FFFFu32;
+        assert_eq!(AluOp::Slt.apply(minus_one, 1), 1);
+        assert_eq!(AluOp::Sltu.apply(minus_one, 1), 0);
+        assert_eq!(AluOp::Slt.apply(5, 5), 0);
+        assert_eq!(AluOp::Sltu.apply(0, minus_one), 1);
+    }
+
+    #[test]
+    fn alu_logic_ops() {
+        assert_eq!(AluOp::Xor.apply(0xF0F0, 0xFF00), 0x0FF0);
+        assert_eq!(AluOp::Or.apply(0xF0F0, 0x0F00), 0xFFF0);
+        assert_eq!(AluOp::And.apply(0xF0F0, 0xFF00), 0xF000);
     }
 }

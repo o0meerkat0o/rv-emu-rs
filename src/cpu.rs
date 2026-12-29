@@ -1,5 +1,5 @@
 use crate::decode;
-use crate::decode::{BranchOp, LoadOp, StoreOp};
+use crate::decode::{AluOp, BranchOp, LoadOp, StoreOp};
 use crate::memory::Memory;
 
 pub struct Cpu {
@@ -48,43 +48,10 @@ impl Cpu {
         };
         // for OP, funct7 bit 5 picks sub/sra. For OP-IMM only the shifts use it.
         let alt = funct7 == 0x20;
-        let shamt = b & 0x1f;
-
-        let result: u32 = match funct3 {
-            0x0 => {
-                if opcode == 0x33 && alt {
-                    a.wrapping_sub(b)
-                } else {
-                    a.wrapping_add(b)
-                }
-            }
-            0x1 => a << shamt,
-            0x2 => {
-                if (a as i32) < (b as i32) {
-                    1
-                } else {
-                    0
-                }
-            }
-            0x3 => {
-                if a < b {
-                    1
-                } else {
-                    0
-                }
-            }
-            0x4 => a ^ b,
-            0x5 => {
-                if alt {
-                    ((a as i32) >> shamt) as u32
-                } else {
-                    a >> shamt
-                }
-            }
-            0x6 => a | b,
-            0x7 => a & b,
-            _ => panic!("bad funct3 {}", funct3),
-        };
+        // addi has no sub form, so an immediate with those bits set is still add
+        let sub_ok = opcode == 0x33 || funct3 == 0x5;
+        let op = AluOp::from_funct3(funct3, alt && sub_ok);
+        let result: u32 = op.apply(a, b);
         self.write_reg(rd, result);
         self.pc = self.pc.wrapping_add(4);
     }
@@ -363,6 +330,12 @@ mod tests {
         assert_eq!(run_i(-1, 0, 0), 0xffff_ffff);
         assert_eq!(run_i(-1, 0, 1), 0);
         assert_eq!(run_i(2047, 0, 1), 2048);
+    }
+
+    #[test]
+    fn addi_with_funct7_bit_pattern_is_still_add() {
+        // imm 0x400 puts 0x20 in the funct7 field, but addi has no sub form
+        assert_eq!(run_i(0x400, 0, 5), 0x405);
     }
 
     #[test]
