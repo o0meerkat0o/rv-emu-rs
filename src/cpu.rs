@@ -1,4 +1,5 @@
 use crate::decode;
+use crate::error::EmuError;
 use crate::decode::{AluOp, BranchOp, LoadOp, StoreOp};
 use crate::memory::Memory;
 
@@ -57,7 +58,7 @@ impl Cpu {
     }
 
     // Runs one LOAD (0x03) instruction. Other opcodes panic for now.
-    pub fn exec_load(&mut self, inst: u32, mem: &Memory) {
+    pub fn exec_load(&mut self, inst: u32, mem: &Memory) -> Result<(), EmuError> {
         if decode::opcode(inst) != 0x03 {
             panic!("not a load: {:#x}", inst);
         }
@@ -65,9 +66,10 @@ impl Cpu {
         let base: u32 = self.read_reg(decode::rs1(inst));
         let addr: u32 = base.wrapping_add(decode::imm_i(inst) as u32);
 
-        let op = match LoadOp::from_funct3(decode::funct3(inst)) {
+        let funct3 = decode::funct3(inst);
+        let op = match LoadOp::from_funct3(funct3) {
             Some(op) => op,
-            None => panic!("bad load funct3 {}", decode::funct3(inst)),
+            None => return Err(EmuError::BadFunct3 { kind: "load", funct3 }),
         };
         let val: u32 = match op {
             // lb / lh: cast to the signed type of the same width first, then
@@ -81,10 +83,11 @@ impl Cpu {
         };
         self.write_reg(rd, val);
         self.pc = self.pc.wrapping_add(4);
+        Ok(())
     }
 
     // Runs one STORE (0x23) instruction.
-    pub fn exec_store(&mut self, inst: u32, mem: &mut Memory) {
+    pub fn exec_store(&mut self, inst: u32, mem: &mut Memory) -> Result<(), EmuError> {
         if decode::opcode(inst) != 0x23 {
             panic!("not a store: {:#x}", inst);
         }
@@ -92,9 +95,10 @@ impl Cpu {
         let addr: u32 = base.wrapping_add(decode::imm_s(inst) as u32);
         let val: u32 = self.read_reg(decode::rs2(inst));
 
-        let op = match StoreOp::from_funct3(decode::funct3(inst)) {
+        let funct3 = decode::funct3(inst);
+        let op = match StoreOp::from_funct3(funct3) {
             Some(op) => op,
-            None => panic!("bad store funct3 {}", decode::funct3(inst)),
+            None => return Err(EmuError::BadFunct3 { kind: "store", funct3 }),
         };
         match op {
             StoreOp::Sb => mem.store8(addr, val as u8),
@@ -102,19 +106,21 @@ impl Cpu {
             StoreOp::Sw => mem.store32(addr, val),
         }
         self.pc = self.pc.wrapping_add(4);
+        Ok(())
     }
 
     // Runs one BRANCH (0x63) instruction. The target is pc + imm_b, taken or not.
-    pub fn exec_branch(&mut self, inst: u32) {
+    pub fn exec_branch(&mut self, inst: u32) -> Result<(), EmuError> {
         if decode::opcode(inst) != 0x63 {
             panic!("not a branch: {:#x}", inst);
         }
         let a: u32 = self.read_reg(decode::rs1(inst));
         let b: u32 = self.read_reg(decode::rs2(inst));
 
-        let op = match BranchOp::from_funct3(decode::funct3(inst)) {
+        let funct3 = decode::funct3(inst);
+        let op = match BranchOp::from_funct3(funct3) {
             Some(op) => op,
-            None => panic!("bad branch funct3 {}", decode::funct3(inst)),
+            None => return Err(EmuError::BadFunct3 { kind: "branch", funct3 }),
         };
         let taken: bool = op.taken(a, b);
         if taken {
@@ -122,6 +128,7 @@ impl Cpu {
         } else {
             self.pc = self.pc.wrapping_add(4);
         }
+        Ok(())
     }
 
     // jal: rd gets the address of the next instruction, then pc jumps by imm_j.
@@ -160,35 +167,37 @@ impl Cpu {
         self.pc = self.pc.wrapping_add(4);
     }
 
-    // Fetches the word at pc and runs it. Opcodes with no exec_ function yet panic.
-    pub fn step(&mut self, mem: &mut Memory) {
+    // Fetches the word at pc and runs it. A misaligned pc or an opcode with
+    // no exec_ function gives an Err. The other exec_ functions still panic.
+    pub fn step(&mut self, mem: &mut Memory) -> Result<(), EmuError> {
         if self.pc % 4 != 0 {
-            panic!("misaligned pc {:#x}", self.pc);
+            return Err(EmuError::MisalignedPc(self.pc));
         }
         let inst: u32 = mem.load32(self.pc);
         match decode::opcode(inst) {
             0x33 | 0x13 => self.exec_alu(inst),
-            0x03 => self.exec_load(inst, mem),
-            0x23 => self.exec_store(inst, mem),
-            0x63 => self.exec_branch(inst),
+            0x03 => self.exec_load(inst, mem)?,
+            0x23 => self.exec_store(inst, mem)?,
+            0x63 => self.exec_branch(inst)?,
             0x6f => self.exec_jal(inst),
             0x67 => self.exec_jalr(inst),
             0x37 | 0x17 => self.exec_upper(inst),
             0x73 => self.exec_system(inst),
             0x0f => self.pc = self.pc.wrapping_add(4), // fence does nothing here
-            op => panic!("unknown opcode {:#x} at pc {:#x}", op, self.pc),
+            op => return Err(EmuError::UnknownOpcode { opcode: op, pc: self.pc }),
         }
+        Ok(())
     }
 
     // Steps until the cpu halts or max_steps instructions have run.
     // Returns how many instructions ran.
-    pub fn run(&mut self, mem: &mut Memory, max_steps: u64) -> u64 {
+    pub fn run(&mut self, mem: &mut Memory, max_steps: u64) -> Result<u64, EmuError> {
         let mut steps: u64 = 0;
         while !self.halted && steps < max_steps {
-            self.step(mem);
+            self.step(mem)?;
             steps += 1;
         }
-        steps
+        Ok(steps)
     }
 
     // ecall and ebreak (opcode 0x73). Only the two exact words are accepted.
@@ -415,7 +424,7 @@ mod tests {
         let mut mem = Memory::new(32);
         mem.store32(8, 0x8000_0001);
         cpu.write_reg(1, 4);
-        cpu.exec_load(load_inst(4, 1, 2, 5), &mem);
+        cpu.exec_load(load_inst(4, 1, 2, 5), &mem).unwrap();
         assert_eq!(cpu.read_reg(5), 0x8000_0001);
         assert_eq!(cpu.pc, 4);
     }
@@ -425,13 +434,13 @@ mod tests {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
         mem.store8(3, 0x80);
-        cpu.exec_load(load_inst(3, 0, 0, 1), &mem);
+        cpu.exec_load(load_inst(3, 0, 0, 1), &mem).unwrap();
         assert_eq!(cpu.read_reg(1), 0xffff_ff80);
-        cpu.exec_load(load_inst(3, 0, 4, 2), &mem);
+        cpu.exec_load(load_inst(3, 0, 4, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 0x80);
         // positive byte stays positive
         mem.store8(4, 0x7f);
-        cpu.exec_load(load_inst(4, 0, 0, 3), &mem);
+        cpu.exec_load(load_inst(4, 0, 0, 3), &mem).unwrap();
         assert_eq!(cpu.read_reg(3), 0x7f);
     }
 
@@ -440,9 +449,9 @@ mod tests {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
         mem.store16(2, 0x8001);
-        cpu.exec_load(load_inst(2, 0, 1, 1), &mem);
+        cpu.exec_load(load_inst(2, 0, 1, 1), &mem).unwrap();
         assert_eq!(cpu.read_reg(1), 0xffff_8001);
-        cpu.exec_load(load_inst(2, 0, 5, 2), &mem);
+        cpu.exec_load(load_inst(2, 0, 5, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 0x8001);
     }
 
@@ -452,7 +461,7 @@ mod tests {
         let mut mem = Memory::new(16);
         mem.store32(4, 77);
         cpu.write_reg(1, 8);
-        cpu.exec_load(load_inst(-4, 1, 2, 2), &mem);
+        cpu.exec_load(load_inst(-4, 1, 2, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 77);
     }
 
@@ -463,7 +472,7 @@ mod tests {
         mem.store32(0, 9);
         // base 0xffff_fffc + 4 wraps to 0
         cpu.write_reg(1, 0xffff_fffc);
-        cpu.exec_load(load_inst(4, 1, 2, 2), &mem);
+        cpu.exec_load(load_inst(4, 1, 2, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 9);
     }
 
@@ -472,7 +481,7 @@ mod tests {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(8);
         mem.store32(0, 5);
-        cpu.exec_load(load_inst(0, 0, 2, 0), &mem);
+        cpu.exec_load(load_inst(0, 0, 2, 0), &mem).unwrap();
         assert_eq!(cpu.read_reg(0), 0);
         assert_eq!(cpu.pc, 4);
     }
@@ -482,7 +491,7 @@ mod tests {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
         mem.store32(1, 0xa1b2_c3d4);
-        cpu.exec_load(load_inst(1, 0, 2, 1), &mem);
+        cpu.exec_load(load_inst(1, 0, 2, 1), &mem).unwrap();
         assert_eq!(cpu.read_reg(1), 0xa1b2_c3d4);
     }
 
@@ -492,11 +501,11 @@ mod tests {
         let mut mem = Memory::new(32);
         cpu.write_reg(1, 0x1122_3344);
         cpu.write_reg(2, 8);
-        cpu.exec_store(store_inst(0, 1, 2, 2), &mut mem);
+        cpu.exec_store(store_inst(0, 1, 2, 2), &mut mem).unwrap();
         assert_eq!(mem.load32(8), 0x1122_3344);
-        cpu.exec_store(store_inst(4, 1, 2, 1), &mut mem);
+        cpu.exec_store(store_inst(4, 1, 2, 1), &mut mem).unwrap();
         assert_eq!(mem.load32(12), 0x3344);
-        cpu.exec_store(store_inst(8, 1, 2, 0), &mut mem);
+        cpu.exec_store(store_inst(8, 1, 2, 0), &mut mem).unwrap();
         assert_eq!(mem.load32(16), 0x44);
         assert_eq!(cpu.pc, 12);
     }
@@ -508,10 +517,10 @@ mod tests {
         cpu.write_reg(1, 0xab);
         cpu.write_reg(2, 40);
         // -20 has bits in both halves of the S-type immediate
-        cpu.exec_store(store_inst(-20, 1, 2, 0), &mut mem);
+        cpu.exec_store(store_inst(-20, 1, 2, 0), &mut mem).unwrap();
         assert_eq!(mem.load8(20), 0xab);
         // 33 = 0b100001, so imm[11:5] = 1 and imm[4:0] = 1
-        cpu.exec_store(store_inst(33, 1, 0, 0), &mut mem);
+        cpu.exec_store(store_inst(33, 1, 0, 0), &mut mem).unwrap();
         assert_eq!(mem.load8(33), 0xab);
     }
 
@@ -520,11 +529,11 @@ mod tests {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
         cpu.write_reg(1, 0xdead_beef);
-        cpu.exec_store(store_inst(4, 1, 0, 2), &mut mem);
-        cpu.exec_load(load_inst(4, 0, 2, 2), &mem);
+        cpu.exec_store(store_inst(4, 1, 0, 2), &mut mem).unwrap();
+        cpu.exec_load(load_inst(4, 0, 2, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 0xdead_beef);
         // lb of the low byte sign extends 0xef
-        cpu.exec_load(load_inst(4, 0, 0, 3), &mem);
+        cpu.exec_load(load_inst(4, 0, 0, 3), &mem).unwrap();
         assert_eq!(cpu.read_reg(3), 0xffff_ffef);
     }
 
@@ -533,25 +542,28 @@ mod tests {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
         cpu.write_reg(1, 5);
-        cpu.exec_store(store_inst(0, 1, 0, 2), &mut mem);
+        cpu.exec_store(store_inst(0, 1, 0, 2), &mut mem).unwrap();
         assert_eq!(cpu.read_reg(1), 5);
         assert_eq!(cpu.read_reg(0), 0);
     }
 
     #[test]
-    #[should_panic]
-    fn bad_load_funct3_panics() {
+    fn bad_load_funct3_is_an_error() {
         let mut cpu = Cpu::new();
         let mem = Memory::new(8);
-        cpu.exec_load(load_inst(0, 0, 3, 1), &mem);
+        let err = cpu.exec_load(load_inst(0, 0, 3, 1), &mem);
+        assert_eq!(err, Err(EmuError::BadFunct3 { kind: "load", funct3: 3 }));
+        // nothing changed
+        assert_eq!(cpu.pc, 0);
     }
 
     #[test]
-    #[should_panic]
-    fn bad_store_funct3_panics() {
+    fn bad_store_funct3_is_an_error() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(8);
-        cpu.exec_store(store_inst(0, 0, 0, 3), &mut mem);
+        let err = cpu.exec_store(store_inst(0, 0, 0, 3), &mut mem);
+        assert_eq!(err, Err(EmuError::BadFunct3 { kind: "store", funct3: 3 }));
+        assert_eq!(cpu.pc, 0);
     }
 
     #[test]
@@ -559,7 +571,7 @@ mod tests {
     fn load_past_end_of_memory_panics() {
         let mut cpu = Cpu::new();
         let mem = Memory::new(8);
-        cpu.exec_load(load_inst(8, 0, 2, 1), &mem);
+        cpu.exec_load(load_inst(8, 0, 2, 1), &mem).unwrap();
     }
 
     fn b_inst(imm: i32, rs2: u32, rs1: u32, f3: u32) -> u32 {
@@ -590,7 +602,7 @@ mod tests {
         cpu.pc = 100;
         cpu.write_reg(1, a);
         cpu.write_reg(2, b);
-        cpu.exec_branch(b_inst(imm, 2, 1, f3));
+        cpu.exec_branch(b_inst(imm, 2, 1, f3)).unwrap();
         cpu.pc
     }
 
@@ -630,14 +642,18 @@ mod tests {
     fn branch_wraps_pc() {
         let mut cpu = Cpu::new();
         cpu.pc = 0xffff_fffc;
-        cpu.exec_branch(b_inst(8, 0, 0, 0));
+        cpu.exec_branch(b_inst(8, 0, 0, 0)).unwrap();
         assert_eq!(cpu.pc, 4);
     }
 
     #[test]
-    #[should_panic]
-    fn bad_branch_funct3_panics() {
-        run_branch(2, 0, 0, 8);
+    fn bad_branch_funct3_is_an_error() {
+        let mut cpu = Cpu::new();
+        let err = cpu.exec_branch(b_inst(8, 0, 0, 2));
+        assert_eq!(err, Err(EmuError::BadFunct3 { kind: "branch", funct3: 2 }));
+        assert_eq!(cpu.pc, 0);
+        let err = cpu.exec_branch(b_inst(8, 0, 0, 3));
+        assert_eq!(err, Err(EmuError::BadFunct3 { kind: "branch", funct3: 3 }));
     }
 
     #[test]
@@ -826,7 +842,7 @@ mod tests {
         // addi a0, x0, 3 ; addi a0, a0, -1 ; bne a0, x0, -4 ; addi a7, x0, 93 ; ecall
         let mut mem = program(&[0x00300513, 0xfff50513, 0xfe051ee3, 0x05d00893, 0x00000073]);
         let mut cpu = Cpu::new();
-        let steps = cpu.run(&mut mem, 100);
+        let steps = cpu.run(&mut mem, 100).unwrap();
         assert!(cpu.halted);
         assert_eq!(cpu.exit_code, Some(0));
         assert_eq!(steps, 1 + 3 * 2 + 2);
@@ -838,7 +854,7 @@ mod tests {
         // jal x0, 0 loops forever
         let mut mem = program(&[0x0000006f]);
         let mut cpu = Cpu::new();
-        assert_eq!(cpu.run(&mut mem, 10), 10);
+        assert_eq!(cpu.run(&mut mem, 10), Ok(10));
         assert!(!cpu.halted);
     }
 
@@ -847,9 +863,9 @@ mod tests {
         // fence ; addi x0, x0, 5
         let mut mem = program(&[0x0ff0000f, 0x00500013]);
         let mut cpu = Cpu::new();
-        cpu.step(&mut mem);
+        cpu.step(&mut mem).unwrap();
         assert_eq!(cpu.pc, 4);
-        cpu.step(&mut mem);
+        cpu.step(&mut mem).unwrap();
         assert_eq!(cpu.pc, 8);
         assert_eq!(cpu.read_reg(0), 0);
     }
@@ -859,24 +875,42 @@ mod tests {
         // addi x1, x0, -2 ; sw x1, 100(x0) ; lw x2, 100(x0)
         let mut mem = program(&[0xffe00093, 0x06102223, 0x06402103]);
         let mut cpu = Cpu::new();
-        cpu.run(&mut mem, 3);
+        cpu.run(&mut mem, 3).unwrap();
         assert_eq!(cpu.read_reg(2), 0xffff_fffe);
     }
 
     #[test]
-    #[should_panic]
-    fn step_misaligned_pc_panics() {
+    fn step_misaligned_pc_is_an_error() {
         let mut mem = program(&[0x00000013, 0x00000013]);
         let mut cpu = Cpu::new();
         cpu.pc = 2;
-        cpu.step(&mut mem);
+        assert_eq!(cpu.step(&mut mem), Err(EmuError::MisalignedPc(2)));
+        assert_eq!(cpu.pc, 2);
     }
 
     #[test]
-    #[should_panic]
-    fn step_unknown_opcode_panics() {
+    fn step_unknown_opcode_is_an_error() {
         let mut mem = program(&[0x0000007f]);
         let mut cpu = Cpu::new();
-        cpu.step(&mut mem);
+        let err = cpu.step(&mut mem);
+        assert_eq!(err, Err(EmuError::UnknownOpcode { opcode: 0x7f, pc: 0 }));
+    }
+
+    #[test]
+    fn run_passes_the_error_up() {
+        // addi x1, x0, 1 ; then a word with opcode 0x7f
+        let mut mem = program(&[0x00100093, 0x0000007f]);
+        let mut cpu = Cpu::new();
+        let err = cpu.run(&mut mem, 10);
+        assert_eq!(err, Err(EmuError::UnknownOpcode { opcode: 0x7f, pc: 4 }));
+        // the first instruction did run
+        assert_eq!(cpu.read_reg(1), 1);
+    }
+
+    #[test]
+    fn error_messages_read_like_the_old_panics() {
+        assert_eq!(EmuError::MisalignedPc(2).to_string(), "misaligned pc 0x2");
+        let e = EmuError::BadFunct3 { kind: "load", funct3: 3 };
+        assert_eq!(e.to_string(), "bad load funct3 3");
     }
 }

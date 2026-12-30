@@ -1,5 +1,6 @@
 mod cpu;
 mod decode;
+mod error;
 mod memory;
 
 use cpu::Cpu;
@@ -25,7 +26,13 @@ fn main() {
     mem.load_bytes(0, &data);
 
     let mut cpu = Cpu::new();
-    let steps = cpu.run(&mut mem, MAX_STEPS);
+    let steps = match cpu.run(&mut mem, MAX_STEPS) {
+        Ok(n) => n,
+        Err(e) => {
+            println!("error: {} (pc = {:#x})", e, cpu.pc);
+            return;
+        }
+    };
     println!("ran {} instructions, pc = {:#x}", steps, cpu.pc);
     if cpu.halted {
         match cpu.exit_code {

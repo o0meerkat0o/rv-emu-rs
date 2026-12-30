@@ -142,3 +142,18 @@ Things I run into while learning Rust through this project.
   funct7 = 0x20. Added a test for it.
 - `(a as i32) < (b as i32)` is a `bool`, and `as u32` on a bool gives 0 or 1,
   so slt got shorter.
+
+## 2026-12-29
+
+- Started the error type item, not finished. Added `EmuError` in `src/error.rs`
+  and changed `step`, `run` and the load/store/branch execs to return
+  `Result`. `step` uses `?` on those three, so a bad funct3 now travels up to
+  `main` instead of killing the program with a panic.
+- `?` only works if the function returns a `Result` with a compatible error
+  type, so I had to change `step` and `run` first. The compiler also warned
+  about unused `Result`s until I added `.unwrap()` in the tests (and
+  `assert_eq!` against `Err(...)` in the new ones). `EmuError` needs
+  `PartialEq` for that comparison.
+- The rest (alu, jal, jalr, system, memory bounds) still panic. I left them
+  alone on purpose so this stays one small step, and the roadmap box stays
+  unchecked.
