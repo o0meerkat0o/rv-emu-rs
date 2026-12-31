@@ -168,7 +168,8 @@ impl Cpu {
     }
 
     // Fetches the word at pc and runs it. A misaligned pc or an opcode with
-    // no exec_ function gives an Err. The other exec_ functions still panic.
+    // no exec_ function gives an Err, and so do the load/store/branch/system execs.
+    // alu, jal, jalr and upper still panic.
     pub fn step(&mut self, mem: &mut Memory) -> Result<(), EmuError> {
         if self.pc % 4 != 0 {
             return Err(EmuError::MisalignedPc(self.pc));
@@ -182,7 +183,7 @@ impl Cpu {
             0x6f => self.exec_jal(inst),
             0x67 => self.exec_jalr(inst),
             0x37 | 0x17 => self.exec_upper(inst),
-            0x73 => self.exec_system(inst),
+            0x73 => self.exec_system(inst)?,
             0x0f => self.pc = self.pc.wrapping_add(4), // fence does nothing here
             op => return Err(EmuError::UnknownOpcode { opcode: op, pc: self.pc }),
         }
@@ -203,15 +204,15 @@ impl Cpu {
     // ecall and ebreak (opcode 0x73). Only the two exact words are accepted.
     // ecall with a7 == 93 halts and keeps a0 as the exit code, ebreak halts
     // with no exit code. pc stays on the instruction that halted.
-    pub fn exec_system(&mut self, inst: u32) {
+    pub fn exec_system(&mut self, inst: u32) -> Result<(), EmuError> {
         if self.halted {
-            panic!("cpu is already halted");
+            return Err(EmuError::AlreadyHalted);
         }
         match inst {
             0x0000_0073 => {
                 let num: u32 = self.read_reg(17);
                 if num != 93 {
-                    panic!("unsupported ecall {}", num);
+                    return Err(EmuError::UnsupportedEcall(num));
                 }
                 self.exit_code = Some(self.read_reg(10));
                 self.halted = true;
@@ -220,8 +221,9 @@ impl Cpu {
                 self.exit_code = None;
                 self.halted = true;
             }
-            _ => panic!("not ecall or ebreak: {:#x}", inst),
+            _ => return Err(EmuError::NotEcallOrEbreak(inst)),
         }
+        Ok(())
     }
 }
 
@@ -756,7 +758,7 @@ mod tests {
         cpu.pc = 0x40;
         cpu.write_reg(17, 93);
         cpu.write_reg(10, 7);
-        cpu.exec_system(0x0000_0073);
+        cpu.exec_system(0x0000_0073).unwrap();
         assert!(cpu.halted);
         assert_eq!(cpu.exit_code, Some(7));
         assert_eq!(cpu.pc, 0x40);
@@ -767,7 +769,7 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.write_reg(17, 93);
         cpu.write_reg(10, 0xffff_ffff);
-        cpu.exec_system(0x0000_0073);
+        cpu.exec_system(0x0000_0073).unwrap();
         assert_eq!(cpu.exit_code, Some(0xffff_ffff));
     }
 
@@ -776,7 +778,7 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.pc = 8;
         cpu.write_reg(10, 5);
-        cpu.exec_system(0x0010_0073);
+        cpu.exec_system(0x0010_0073).unwrap();
         assert!(cpu.halted);
         assert_eq!(cpu.exit_code, None);
         assert_eq!(cpu.pc, 8);
@@ -790,41 +792,62 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
-    fn ecall_with_other_syscall_number_panics() {
+    fn ecall_with_other_syscall_number_is_an_error() {
         let mut cpu = Cpu::new();
         cpu.write_reg(17, 64);
-        cpu.exec_system(0x0000_0073);
+        assert_eq!(
+            cpu.exec_system(0x0000_0073),
+            Err(EmuError::UnsupportedEcall(64))
+        );
+        assert!(!cpu.halted);
     }
 
     #[test]
-    #[should_panic]
-    fn ecall_with_a7_zero_panics() {
+    fn ecall_with_a7_zero_is_an_error() {
         let mut cpu = Cpu::new();
-        cpu.exec_system(0x0000_0073);
+        assert_eq!(
+            cpu.exec_system(0x0000_0073),
+            Err(EmuError::UnsupportedEcall(0))
+        );
     }
 
     #[test]
-    #[should_panic]
-    fn system_with_nonzero_rd_panics() {
+    fn system_with_nonzero_rd_is_an_error() {
         let mut cpu = Cpu::new();
         cpu.write_reg(17, 93);
-        cpu.exec_system(0x0000_00f3); // ecall with rd = x1
+        // ecall with rd = x1
+        assert_eq!(
+            cpu.exec_system(0x0000_00f3),
+            Err(EmuError::NotEcallOrEbreak(0x0000_00f3))
+        );
+        assert!(!cpu.halted);
     }
 
     #[test]
-    #[should_panic]
-    fn csr_instruction_panics() {
+    fn csr_instruction_is_an_error() {
         let mut cpu = Cpu::new();
-        cpu.exec_system(0x3400_2573); // a csr instruction
+        assert_eq!(
+            cpu.exec_system(0x3400_2573),
+            Err(EmuError::NotEcallOrEbreak(0x3400_2573))
+        );
     }
 
     #[test]
-    #[should_panic]
-    fn running_system_instruction_when_halted_panics() {
+    fn running_system_instruction_when_halted_is_an_error() {
         let mut cpu = Cpu::new();
-        cpu.exec_system(0x0010_0073);
-        cpu.exec_system(0x0010_0073);
+        cpu.exec_system(0x0010_0073).unwrap();
+        assert_eq!(cpu.exec_system(0x0010_0073), Err(EmuError::AlreadyHalted));
+        // ecall is refused too, and a0 / exit code are left alone
+        assert_eq!(cpu.exec_system(0x0000_0073), Err(EmuError::AlreadyHalted));
+        assert_eq!(cpu.exit_code, None);
+    }
+
+    #[test]
+    fn step_passes_ecall_error_up() {
+        let mut cpu = Cpu::new();
+        let mut mem = program(&[0x0000_0073]); // a7 is 0
+        assert_eq!(cpu.step(&mut mem), Err(EmuError::UnsupportedEcall(0)));
+        assert_eq!(cpu.pc, 0);
     }
 
     fn program(words: &[u32]) -> Memory {

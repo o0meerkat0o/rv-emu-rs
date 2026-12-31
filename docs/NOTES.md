@@ -157,3 +157,16 @@ Things I run into while learning Rust through this project.
 - The rest (alu, jal, jalr, system, memory bounds) still panic. I left them
   alone on purpose so this stays one small step, and the roadmap box stays
   unchecked.
+
+## 2026-12-30
+
+- Moved `exec_system` over to `Result`. The three panics (already halted,
+  ecall with a7 other than 93, not an exact ecall/ebreak word) are now
+  `AlreadyHalted`, `UnsupportedEcall(u32)` and `NotEcallOrEbreak(u32)`.
+- Once `step` had a `?` on it the `match` arms all had type `()` again, which
+  is why I had to put `?` on that arm and not just call it. Forgetting it gives
+  an "unused Result" warning, not an error, so I checked `cargo build` for
+  warnings by hand.
+- The old `#[should_panic]` tests became `assert_eq!(.., Err(..))`, which
+  also lets me check that a failed ecall leaves `halted` false. Still panicking:
+  alu, jal, jalr, upper and the memory bounds checks.

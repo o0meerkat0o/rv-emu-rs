@@ -5,6 +5,9 @@ pub enum EmuError {
     MisalignedPc(u32),
     UnknownOpcode { opcode: u32, pc: u32 },
     BadFunct3 { kind: &'static str, funct3: u32 },
+    UnsupportedEcall(u32),
+    NotEcallOrEbreak(u32),
+    AlreadyHalted,
 }
 
 impl fmt::Display for EmuError {
@@ -17,6 +20,11 @@ impl fmt::Display for EmuError {
             EmuError::BadFunct3 { kind, funct3 } => {
                 write!(f, "bad {} funct3 {}", kind, funct3)
             }
+            EmuError::UnsupportedEcall(num) => write!(f, "unsupported ecall {}", num),
+            EmuError::NotEcallOrEbreak(inst) => {
+                write!(f, "not ecall or ebreak: {:#x}", inst)
+            }
+            EmuError::AlreadyHalted => write!(f, "cpu is already halted"),
         }
     }
 }
