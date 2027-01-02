@@ -8,6 +8,7 @@ pub enum EmuError {
     UnsupportedEcall(u32),
     NotEcallOrEbreak(u32),
     AlreadyHalted,
+    OutOfBounds(u32),
 }
 
 impl fmt::Display for EmuError {
@@ -25,6 +26,7 @@ impl fmt::Display for EmuError {
                 write!(f, "not ecall or ebreak: {:#x}", inst)
             }
             EmuError::AlreadyHalted => write!(f, "cpu is already halted"),
+            EmuError::OutOfBounds(addr) => write!(f, "address {:#x} is outside memory", addr),
         }
     }
 }

@@ -74,12 +74,12 @@ impl Cpu {
         let val: u32 = match op {
             // lb / lh: cast to the signed type of the same width first, then
             // to i32 so the sign bit gets copied into the upper bits
-            LoadOp::Lb => (mem.load8(addr) as i8) as i32 as u32,
-            LoadOp::Lh => (mem.load16(addr) as i16) as i32 as u32,
-            LoadOp::Lw => mem.load32(addr),
+            LoadOp::Lb => (mem.load8(addr)? as i8) as i32 as u32,
+            LoadOp::Lh => (mem.load16(addr)? as i16) as i32 as u32,
+            LoadOp::Lw => mem.load32(addr)?,
             // lbu / lhu: plain widening casts from unsigned zero extend
-            LoadOp::Lbu => mem.load8(addr) as u32,
-            LoadOp::Lhu => mem.load16(addr) as u32,
+            LoadOp::Lbu => mem.load8(addr)? as u32,
+            LoadOp::Lhu => mem.load16(addr)? as u32,
         };
         self.write_reg(rd, val);
         self.pc = self.pc.wrapping_add(4);
@@ -101,9 +101,9 @@ impl Cpu {
             None => return Err(EmuError::BadFunct3 { kind: "store", funct3 }),
         };
         match op {
-            StoreOp::Sb => mem.store8(addr, val as u8),
-            StoreOp::Sh => mem.store16(addr, val as u16),
-            StoreOp::Sw => mem.store32(addr, val),
+            StoreOp::Sb => mem.store8(addr, val as u8)?,
+            StoreOp::Sh => mem.store16(addr, val as u16)?,
+            StoreOp::Sw => mem.store32(addr, val)?,
         }
         self.pc = self.pc.wrapping_add(4);
         Ok(())
@@ -169,12 +169,13 @@ impl Cpu {
 
     // Fetches the word at pc and runs it. A misaligned pc or an opcode with
     // no exec_ function gives an Err, and so do the load/store/branch/system execs.
-    // alu, jal, jalr and upper still panic.
+    // alu, jal, jalr and upper still panic. A fetch or load/store outside memory
+    // is an Err too.
     pub fn step(&mut self, mem: &mut Memory) -> Result<(), EmuError> {
         if self.pc % 4 != 0 {
             return Err(EmuError::MisalignedPc(self.pc));
         }
-        let inst: u32 = mem.load32(self.pc);
+        let inst: u32 = mem.load32(self.pc)?;
         match decode::opcode(inst) {
             0x33 | 0x13 => self.exec_alu(inst),
             0x03 => self.exec_load(inst, mem)?,
@@ -424,7 +425,7 @@ mod tests {
     fn lw_loads_word() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(32);
-        mem.store32(8, 0x8000_0001);
+        mem.store32(8, 0x8000_0001).unwrap();
         cpu.write_reg(1, 4);
         cpu.exec_load(load_inst(4, 1, 2, 5), &mem).unwrap();
         assert_eq!(cpu.read_reg(5), 0x8000_0001);
@@ -435,13 +436,13 @@ mod tests {
     fn lb_sign_extends_lbu_zero_extends() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
-        mem.store8(3, 0x80);
+        mem.store8(3, 0x80).unwrap();
         cpu.exec_load(load_inst(3, 0, 0, 1), &mem).unwrap();
         assert_eq!(cpu.read_reg(1), 0xffff_ff80);
         cpu.exec_load(load_inst(3, 0, 4, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 0x80);
         // positive byte stays positive
-        mem.store8(4, 0x7f);
+        mem.store8(4, 0x7f).unwrap();
         cpu.exec_load(load_inst(4, 0, 0, 3), &mem).unwrap();
         assert_eq!(cpu.read_reg(3), 0x7f);
     }
@@ -450,7 +451,7 @@ mod tests {
     fn lh_sign_extends_lhu_zero_extends() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
-        mem.store16(2, 0x8001);
+        mem.store16(2, 0x8001).unwrap();
         cpu.exec_load(load_inst(2, 0, 1, 1), &mem).unwrap();
         assert_eq!(cpu.read_reg(1), 0xffff_8001);
         cpu.exec_load(load_inst(2, 0, 5, 2), &mem).unwrap();
@@ -461,7 +462,7 @@ mod tests {
     fn load_negative_offset() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
-        mem.store32(4, 77);
+        mem.store32(4, 77).unwrap();
         cpu.write_reg(1, 8);
         cpu.exec_load(load_inst(-4, 1, 2, 2), &mem).unwrap();
         assert_eq!(cpu.read_reg(2), 77);
@@ -471,7 +472,7 @@ mod tests {
     fn load_address_wraps_around_32_bits() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
-        mem.store32(0, 9);
+        mem.store32(0, 9).unwrap();
         // base 0xffff_fffc + 4 wraps to 0
         cpu.write_reg(1, 0xffff_fffc);
         cpu.exec_load(load_inst(4, 1, 2, 2), &mem).unwrap();
@@ -482,7 +483,7 @@ mod tests {
     fn load_into_x0_is_discarded() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(8);
-        mem.store32(0, 5);
+        mem.store32(0, 5).unwrap();
         cpu.exec_load(load_inst(0, 0, 2, 0), &mem).unwrap();
         assert_eq!(cpu.read_reg(0), 0);
         assert_eq!(cpu.pc, 4);
@@ -492,7 +493,7 @@ mod tests {
     fn misaligned_lw_still_works() {
         let mut cpu = Cpu::new();
         let mut mem = Memory::new(16);
-        mem.store32(1, 0xa1b2_c3d4);
+        mem.store32(1, 0xa1b2_c3d4).unwrap();
         cpu.exec_load(load_inst(1, 0, 2, 1), &mem).unwrap();
         assert_eq!(cpu.read_reg(1), 0xa1b2_c3d4);
     }
@@ -504,11 +505,11 @@ mod tests {
         cpu.write_reg(1, 0x1122_3344);
         cpu.write_reg(2, 8);
         cpu.exec_store(store_inst(0, 1, 2, 2), &mut mem).unwrap();
-        assert_eq!(mem.load32(8), 0x1122_3344);
+        assert_eq!(mem.load32(8).unwrap(), 0x1122_3344);
         cpu.exec_store(store_inst(4, 1, 2, 1), &mut mem).unwrap();
-        assert_eq!(mem.load32(12), 0x3344);
+        assert_eq!(mem.load32(12).unwrap(), 0x3344);
         cpu.exec_store(store_inst(8, 1, 2, 0), &mut mem).unwrap();
-        assert_eq!(mem.load32(16), 0x44);
+        assert_eq!(mem.load32(16).unwrap(), 0x44);
         assert_eq!(cpu.pc, 12);
     }
 
@@ -520,10 +521,10 @@ mod tests {
         cpu.write_reg(2, 40);
         // -20 has bits in both halves of the S-type immediate
         cpu.exec_store(store_inst(-20, 1, 2, 0), &mut mem).unwrap();
-        assert_eq!(mem.load8(20), 0xab);
+        assert_eq!(mem.load8(20).unwrap(), 0xab);
         // 33 = 0b100001, so imm[11:5] = 1 and imm[4:0] = 1
         cpu.exec_store(store_inst(33, 1, 0, 0), &mut mem).unwrap();
-        assert_eq!(mem.load8(33), 0xab);
+        assert_eq!(mem.load8(33).unwrap(), 0xab);
     }
 
     #[test]
@@ -935,5 +936,61 @@ mod tests {
         assert_eq!(EmuError::MisalignedPc(2).to_string(), "misaligned pc 0x2");
         let e = EmuError::BadFunct3 { kind: "load", funct3: 3 };
         assert_eq!(e.to_string(), "bad load funct3 3");
+    }
+
+    #[test]
+    fn load_outside_memory_is_an_error() {
+        let mut cpu = Cpu::new();
+        let mem = Memory::new(16);
+        cpu.write_reg(1, 14);
+        // lw at 14 runs off the end, lh at 14 fits
+        let err = cpu.exec_load(load_inst(0, 1, 2, 5), &mem);
+        assert_eq!(err, Err(EmuError::OutOfBounds(14)));
+        assert_eq!(cpu.pc, 0);
+        assert_eq!(cpu.read_reg(5), 0);
+        cpu.exec_load(load_inst(0, 1, 1, 5), &mem).unwrap();
+        assert_eq!(cpu.pc, 4);
+    }
+
+    #[test]
+    fn load_address_wraps_then_fails_the_bounds_check() {
+        let mut cpu = Cpu::new();
+        let mem = Memory::new(16);
+        // x1 = 0, imm = -1 -> address 0xffff_ffff
+        let err = cpu.exec_load(load_inst(-1, 0, 0, 5), &mem);
+        assert_eq!(err, Err(EmuError::OutOfBounds(0xffff_ffff)));
+    }
+
+    #[test]
+    fn store_outside_memory_is_an_error() {
+        let mut cpu = Cpu::new();
+        let mut mem = Memory::new(16);
+        cpu.write_reg(1, 16);
+        cpu.write_reg(2, 0xdead_beef);
+        let err = cpu.exec_store(store_inst(0, 2, 1, 0), &mut mem);
+        assert_eq!(err, Err(EmuError::OutOfBounds(16)));
+        assert_eq!(cpu.pc, 0);
+        // sw with the last byte hanging over the end writes nothing
+        cpu.write_reg(1, 13);
+        let err = cpu.exec_store(store_inst(0, 2, 1, 2), &mut mem);
+        assert_eq!(err, Err(EmuError::OutOfBounds(13)));
+        assert_eq!(mem.load32(12).unwrap(), 0);
+    }
+
+    #[test]
+    fn step_fetch_outside_memory_is_an_error() {
+        let mut mem = Memory::new(8);
+        let mut cpu = Cpu::new();
+        cpu.pc = 8;
+        assert_eq!(cpu.step(&mut mem), Err(EmuError::OutOfBounds(8)));
+        assert_eq!(cpu.pc, 8);
+    }
+
+    #[test]
+    fn out_of_bounds_message() {
+        assert_eq!(
+            EmuError::OutOfBounds(0x100000).to_string(),
+            "address 0x100000 is outside memory"
+        );
     }
 }

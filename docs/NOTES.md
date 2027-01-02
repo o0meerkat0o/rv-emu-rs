@@ -170,3 +170,20 @@ Things I run into while learning Rust through this project.
 - The old `#[should_panic]` tests became `assert_eq!(.., Err(..))`, which
   also lets me check that a failed ecall leaves `halted` false. Still panicking:
   alu, jal, jalr, upper and the memory bounds checks.
+
+## 2027-01-01
+
+- Memory loads and stores now return `Result` too. There is a new
+  `EmuError::OutOfBounds(addr)`, and every access goes through one private
+  `check(addr, len)` that compares `addr + len` with the length of the Vec.
+  `step` uses `?` on the instruction fetch, and the load/store execs use it on
+  each access.
+- The check happens before anything is written, so a `sw` that hangs over the
+  end of memory leaves the bytes before the edge alone. I added a test for that
+  because with the old indexing code it would have written two bytes and then
+  panicked on the third.
+- `addr as usize` is fine here because usize is 64 bits on this machine, so
+  `addr + len` can't overflow for a u32 address. It would not be safe on a
+  32-bit target, so I'll keep that in mind if this ever gets built for one.
+- Still panicking: alu, jal, jalr, upper and `load_bytes`, so the roadmap box
+  stays unchecked.
